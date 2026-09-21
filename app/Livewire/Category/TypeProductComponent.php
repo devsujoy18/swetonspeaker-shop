@@ -80,7 +80,7 @@ class TypeProductComponent extends Component
         })
             ->pluck('id');
 
-        $this->availableOhms = Product::whereIn('category_id', $categoryIds)
+        $this->availableOhms = Product::storefrontVisible()->whereIn('category_id', $categoryIds)
             ->whereHas('combinations')
             ->with('combinations')
             ->get()
@@ -101,7 +101,7 @@ class TypeProductComponent extends Component
         $categories = Category::with([
             'products' => function ($q) {
                 $q->where('is_sealable', 1)
-                    ->where('shop_status', 0)
+                    ->storefrontVisible()
                     ->with(['priceAttributes', 'primaryImage']);
 
                 if (! empty($this->selectedOhms) && $this->selectedOhms !== 'All Ohms') {
@@ -156,7 +156,7 @@ class TypeProductComponent extends Component
      */
     public function openAttributeModal($productId, $action)
     {
-        $this->selectedProduct = Product::with('priceAttributes')->find($productId);
+        $this->selectedProduct = Product::storefrontVisible()->with('priceAttributes')->find($productId);
         if (! $this->selectedProduct || ! $this->selectedProduct->hasPurchasablePriceAttributes()) {
             $this->dispatch('alert', message: 'This product has no selectable price options.');
 
@@ -207,7 +207,7 @@ class TypeProductComponent extends Component
     public function addTocart($productId, $priceAttributeId = null)
     {
         try {
-            $product = Product::with(['priceAttributes', 'primaryImage'])->find($productId);
+            $product = Product::storefrontVisible()->with(['priceAttributes', 'primaryImage'])->find($productId);
             if (! $product) {
                 throw new \RuntimeException('Product not found.');
             }
@@ -258,7 +258,7 @@ class TypeProductComponent extends Component
     public function buyNow($productId, $priceAttributeId = null)
     {
         try {
-            $product = Product::with(['priceAttributes', 'primaryImage'])->find($productId);
+            $product = Product::storefrontVisible()->with(['priceAttributes', 'primaryImage'])->find($productId);
             if (! $product) {
                 throw new \RuntimeException('Product not found.');
             }
@@ -307,8 +307,18 @@ class TypeProductComponent extends Component
         return redirect()->route('cart')->with('message', $this->alertMessage.'. Please proceed to buy');
     }
 
+    public function hydrate(): void
+    {
+        $this->categoryService = app(CategoryService::class);
+        $this->loadCategoryAndProducts();
+    }
+
     public function render()
     {
+        if ($this->selectedProduct && ! Product::storefrontVisible()->whereKey($this->selectedProduct->id)->exists()) {
+            $this->closeAttributeModal();
+        }
+
         return view('livewire.category.type-product-component');
     }
 }

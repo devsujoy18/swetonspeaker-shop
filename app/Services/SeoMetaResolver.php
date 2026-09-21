@@ -35,7 +35,7 @@ class SeoMetaResolver
 
         if ($routeName === 'product.details') {
             $productSlug = (string) $route->parameter('productSlug');
-            $product = Product::query()
+            $product = Product::storefrontVisible()
                 ->select(['id', 'slug'])
                 ->where('slug', $productSlug)
                 ->first();

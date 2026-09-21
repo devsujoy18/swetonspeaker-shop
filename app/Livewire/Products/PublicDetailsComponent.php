@@ -36,7 +36,7 @@ class PublicDetailsComponent extends Component
 
     public function loadProductdetails()
     {
-        $this->product = Product::with([
+        $this->product = Product::storefrontVisible()->with([
             'priceAttributes',
             'primaryImage',
             'category',
@@ -64,7 +64,7 @@ class PublicDetailsComponent extends Component
                 $query->where('status', 0)
                     ->orderBy('order_no');
             },
-        ])->where('slug', $this->productSlug)->first();
+        ])->where('slug', $this->productSlug)->firstOrFail();
     }
 
     public function incrementQuantity()
@@ -81,6 +81,7 @@ class PublicDetailsComponent extends Component
 
     public function addToCart()
     {
+        $this->loadProductdetails();
         try {
 
             $this->attributePriceError = false;
@@ -126,6 +127,8 @@ class PublicDetailsComponent extends Component
                     'mrp' => $mrp,
                     'image' => $productImgpath,
                     'shop_description' => $shopDescription,
+                    'product_id' => $this->product->id,
+                    'price_attribute_id' => $priceSelection['price_attribute_id'],
                     'attribute_name' => $attributeName, // Save the attribute name to the cart
                 ],
             ]);
@@ -147,6 +150,11 @@ class PublicDetailsComponent extends Component
         // Refresh cart related data
         $this->dispatch('cart-qty-changed-mobile', currentQuantity: Cart::getTotalQuantity());
         $this->dispatch('cart-preview-refresh')->to(IconComponent::class);
+    }
+
+    public function hydrate(): void
+    {
+        abort_unless(Product::storefrontVisible()->whereKey($this->product->id)->exists(), 404);
     }
 
     public function render()

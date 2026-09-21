@@ -2,37 +2,47 @@
 
 namespace App\Livewire\Products;
 
+use App\Models\Product;
+use App\Models\ProductPriceAttribute;
+use App\Models\Tag;
+use App\Services\CategoryService;
 use Exception;
 use Livewire\Component;
 use Livewire\WithPagination;
-use App\Models\Product;
-use App\Models\Tag;
-use App\Models\ProductPriceAttribute;
-use App\Services\CategoryService;
 
 class ManageComponent extends Component
 {
     use WithPagination;
 
     public $search = '';
+
     public $perPage = 10;
 
     // Public properties for inline editing
     public $editingProductId = null;
+
     public $editingField = null;
+
     public $editedValue = null;
 
     // Properties for the attribute modal
     public $showAttributeModal = false;
+
     public $editingAttributeId = null;
+
     public $productForAttributeId = null;
+
     public $attributeName = '';
+
     public $attributeMrp = 0.0;
+
     public $attributePrice = 0.0;
 
     // Properties for tag mapping modal
     public $showTagModal = false;
+
     public $productForTagId = null;
+
     public $selectedTags = [];
 
     // Validation rules (adjust as needed)
@@ -69,20 +79,24 @@ class ManageComponent extends Component
     }
 
     // Method to save the edited field
-    public function saveField($productId)
+    public function saveField(int $productId, int|string|null $status = null): void
     {
+        if ($this->editingField === 'shop_status' && $status !== null) {
+            $this->editedValue = $status;
+        }
         // First, find the product
         $product = Product::find($productId);
 
-        if (!$product) {
+        if (! $product) {
             session()->flash('error', 'Product not found!');
             $this->cancelEdit();
+
             return;
         }
 
         // Validate the specific field
         $field = $this->editingField;
-        
+
         // Define specific validation rules based on the field
         $fieldRules = [];
         switch ($field) {
@@ -91,8 +105,7 @@ class ManageComponent extends Component
                 $fieldRules['editedValue'] = ['required', 'numeric', 'min:0'];
                 break;
             case 'shop_status':
-                // Assuming shop_status is a tinyInteger (0 or 1, or more states)
-                $fieldRules['editedValue'] = ['required', 'integer', 'between:0,255']; // Adjust range as per your tinyInteger max value
+                $fieldRules['editedValue'] = ['required', 'integer', 'in:0,1'];
                 break;
             case 'shop_order_no':
                 $fieldRules['editedValue'] = ['required', 'integer', 'min:0'];
@@ -112,7 +125,7 @@ class ManageComponent extends Component
         $product->{$field} = $this->editedValue;
         $product->save();
 
-        //Clear service cache
+        // Clear service cache
         $categoryService = new CategoryService;
         $categoryService->clearSellableCategoriesGroupedByType();
 
@@ -120,7 +133,7 @@ class ManageComponent extends Component
             $categoryService->clearCategoryWithProducts($product->category->slug);
         }
 
-        session()->flash('message', 'Product ' . ucfirst($field) . ' updated successfully!');
+        session()->flash('message', 'Product '.ucfirst($field).' updated successfully!');
 
         // Exit editing mode
         $this->cancelEdit();
@@ -134,13 +147,12 @@ class ManageComponent extends Component
         $this->editedValue = null;
     }
 
-
     // ATTRIBUTE MODAL METHODS
     public function openAttributeModal($attributeId = null, $productId = null)
     {
         $this->resetValidation();
         $this->editingAttributeId = $attributeId;
-        
+
         if ($attributeId) {
             $attribute = ProductPriceAttribute::find($attributeId);
             if ($attribute) {
@@ -167,7 +179,7 @@ class ManageComponent extends Component
             'productForAttributeId',
             'attributeName',
             'attributeMrp',
-            'attributePrice'
+            'attributePrice',
         ]);
     }
 
@@ -248,20 +260,18 @@ class ManageComponent extends Component
         $this->closeTagModal();
     }
 
-
     // You might also want to display a readable status for shop_status
     public function getShopStatusText($statusValue)
     {
         return $statusValue == 0 ? 'Active' : 'Inactive';
     }
 
-
     public function render()
     {
-        $productsQuery = Product::with(['category','combinations','priceAttributes','tags'])
-                                ->where('is_sealable', 1);
+        $productsQuery = Product::with(['category', 'combinations', 'priceAttributes', 'tags'])
+            ->where('is_sealable', 1);
         if ($this->search) {
-            $productsQuery->where('name', 'like', '%' . $this->search . '%');
+            $productsQuery->where('name', 'like', '%'.$this->search.'%');
         }
 
         $sellableProducts = $productsQuery->paginate($this->perPage);

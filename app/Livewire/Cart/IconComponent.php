@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Cart;
 
+use App\Services\StorefrontCart;
 use Darryldecode\Cart\Facades\CartFacade as Cart;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\On;
@@ -25,6 +26,7 @@ class IconComponent extends Component
     #[On('cart-preview-refresh')]
     public function refreshCart(): void
     {
+        app(StorefrontCart::class)->removeUnavailableItems();
         $this->cartCount = Cart::getTotalQuantity();
         $this->cartItems = Cart::getContent();
         $this->cartTotal = Cart::getTotal();
@@ -33,6 +35,8 @@ class IconComponent extends Component
 
     public function render(): View
     {
+        $this->refreshCart();
+
         return view('livewire.cart.icon-component');
     }
 }

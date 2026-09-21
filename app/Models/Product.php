@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Services\CategoryService;
 use Cviebrock\EloquentSluggable\Sluggable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
@@ -10,6 +12,26 @@ use Illuminate\Support\Collection;
 class Product extends Model
 {
     use HasFactory, Sluggable;
+
+    public function scopeStorefrontVisible(Builder $query): Builder
+    {
+        return $query->where($this->qualifyColumn('shop_status'), 0);
+    }
+
+    protected static function booted(): void
+    {
+        static::updated(function (Product $product): void {
+            if ($product->wasChanged(['shop_status', 'is_sealable'])) {
+                $categories = app(CategoryService::class);
+                $categories->clearSellableCategoriesGroupedByType();
+                $categories->clearSellableCategoriesforhome();
+
+                if ($product->category) {
+                    $categories->clearCategoryWithProducts($product->category->slug);
+                }
+            }
+        });
+    }
 
     /**
      * Return the sluggable configuration array for this model.

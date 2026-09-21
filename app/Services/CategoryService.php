@@ -6,6 +6,7 @@ use App\Models\Category;
 use ErrorException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Once;
 
 class CategoryService
 {
@@ -25,14 +26,14 @@ class CategoryService
                             $query
                                 ->select(['id', 'category_id', 'name', 'slug', 'shop_order_no'])
                                 ->where('is_sealable', 1)
-                                ->where('shop_status', 0)
+                                ->storefrontVisible()
                                 ->orderBy('shop_order_no');
                         },
                     ])
                     ->whereHas('products', function ($query): void {
                         $query
                             ->where('is_sealable', 1)
-                            ->where('shop_status', 0);
+                            ->storefrontVisible();
                     })
                     ->where('shop_status', 0)
                     ->orderBy('shop_order_no')
@@ -67,6 +68,7 @@ class CategoryService
     public function clearSellableCategoriesGroupedByType(): void
     {
         Cache::forget(self::SELLABLE_CATEGORIES_BY_TYPE_KEY);
+        Once::flush();
     }
 
     /**
@@ -79,7 +81,7 @@ class CategoryService
     {
         return Cache::remember('sellable_categories_for_home', now()->addHours(24), function () {
             $categories = Category::whereHas('products', function ($query) {
-                $query->where('is_sealable', 1);
+                $query->where('is_sealable', 1)->storefrontVisible();
             })
                 ->where('show_on_home', 1)
                 ->where('shop_status', 0)

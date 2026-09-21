@@ -3,12 +3,11 @@
 namespace App\Livewire\Cart;
 
 use App\Models\Pincode;
-use App\Models\Product;
 use App\Models\SiteSetting;
 use App\Services\DelhiveryService;
+use App\Services\StorefrontCart;
 use Darryldecode\Cart\Facades\CartFacade as Cart;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 
@@ -53,23 +52,8 @@ class DetailsComponent extends Component
 
     public function loadCart()
     {
+        app(StorefrontCart::class)->removeUnavailableItems();
         $this->cartItems = Cart::getContent()->sortBy('id');
-
-        $activeProductIds = Product::query()
-            ->whereIn('id', $this->cartItems->map(fn ($item): int => (int) Str::before($item->id, '-'))->unique())
-            ->where('shop_status', 0)
-            ->pluck('id')
-            ->all();
-
-        foreach ($this->cartItems as $item) {
-            $productId = (int) Str::before($item->id, '-');
-
-            if (! in_array($productId, $activeProductIds, true)) {
-                Cart::remove($item->id);
-
-                continue;
-            }
-        }
 
         $this->subtotal = Cart::getSubTotal();
         $this->total = Cart::getTotal();
@@ -134,6 +118,7 @@ class DetailsComponent extends Component
      */
     public function proceedToCheckout(DelhiveryService $delhivery)
     {
+        app(StorefrontCart::class)->ensurePurchasable();
         $this->validate();
 
         // âœ… Check postcode via Delhivery API
@@ -167,6 +152,8 @@ class DetailsComponent extends Component
 
     public function render()
     {
+        $this->loadCart();
+
         return view('livewire.cart.details-component');
     }
 }

@@ -1,5 +1,8 @@
 <div class="container mx-auto px-4">
     <h1 class="text-3xl font-bold text-gray-800 mb-4 mt-8">Shopping Cart</h1>
+    @error('cart')
+        <p role="alert">{{ $message }}</p>
+    @enderror
     
     @if(!$cartEnabled)
         <div class="bg-red-100 border border-red-300 text-red-700 p-3 rounded mb-4 text-sm">

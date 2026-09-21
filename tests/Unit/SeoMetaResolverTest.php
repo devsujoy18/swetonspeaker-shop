@@ -53,6 +53,7 @@ beforeEach(function (): void {
         $table->string('name');
         $table->string('slug')->nullable();
         $table->foreignId('category_id')->nullable();
+        $table->tinyInteger('shop_status')->default(0);
         $table->timestamps();
     });
 

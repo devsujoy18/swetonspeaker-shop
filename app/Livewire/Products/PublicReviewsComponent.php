@@ -2,8 +2,8 @@
 
 namespace App\Livewire\Products;
 
-use Livewire\Component;
 use App\Models\Product;
+use Livewire\Component;
 
 class PublicReviewsComponent extends Component
 {
@@ -13,7 +13,7 @@ class PublicReviewsComponent extends Component
 
     public function mount($type, $categorySlug, $productSlug)
     {
-        $this->product = Product::where("slug", $productSlug)->firstorfail();
+        $this->product = Product::storefrontVisible()->where('slug', $productSlug)->firstorfail();
     }
 
     public function getReviewsProperty()
@@ -32,6 +32,11 @@ class PublicReviewsComponent extends Component
     public function getTotalReviewsProperty()
     {
         return $this->product->total_reviews;
+    }
+
+    public function hydrate(): void
+    {
+        abort_unless(Product::storefrontVisible()->whereKey($this->product->id)->exists(), 404);
     }
 
     public function render()
