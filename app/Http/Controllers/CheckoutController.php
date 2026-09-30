@@ -473,7 +473,6 @@ class CheckoutController extends Controller
 
         // 🔥 LOCK ACTUAL ROWS (not MAX)
         $lastOrder = Order::whereDate('created_at', $date)
-            ->where('payment_status', 'success')
             ->where('order_sl_no', '>', 0)
             ->orderByDesc('order_sl_no')
             ->lockForUpdate()

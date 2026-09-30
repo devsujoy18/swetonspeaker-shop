@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\CheckoutController;
 use App\Livewire\Admin\OrderList;
 use App\Models\Order;
 use App\Models\User;
@@ -15,6 +16,7 @@ uses(TestCase::class);
 beforeEach(function () {
     config()->set('database.default', 'sqlite');
     config()->set('database.connections.sqlite.database', ':memory:');
+    config()->set('database.connections.sqlite.url', null);
 
     DB::purge('sqlite');
     DB::reconnect('sqlite');
@@ -72,6 +74,61 @@ beforeEach(function () {
         $table->timestamps();
     });
 });
+
+test('daily serial generation preserves allocated numbers after cancellation or refund', function (string $generatorClass, string $paymentStatus) {
+    $previousOrder = Order::create([
+        'payment_status' => $paymentStatus,
+        'order_status' => 'cancelled',
+        'order_sl_no' => 3,
+    ]);
+
+    foreach (['failed', 'cancelled', 'processing'] as $status) {
+        Order::create(['payment_status' => $status, 'order_sl_no' => 0]);
+    }
+
+    $order = Order::create(['payment_status' => 'success', 'order_sl_no' => 0]);
+    $generator = app($generatorClass);
+
+    expect($generator->generateOrderslno($order))->toBe(4)
+        ->and($order->refresh()->order_sl_no)->toBe(4)
+        ->and($previousOrder->refresh()->order_sl_no)->toBe(3);
+
+    expect($generator->generateOrderslno($order))->toBe(4);
+})->with([CheckoutController::class, OrderList::class])->with(['success', 'refunded', 'cancelled']);
+
+test('daily serial generation starts at one on a new date', function (string $generatorClass) {
+    $previousOrder = Order::create(['payment_status' => 'refunded', 'order_sl_no' => 9]);
+    $previousOrder->forceFill(['created_at' => now()->subDay()])->saveQuietly();
+
+    foreach (['failed', 'cancelled', 'processing'] as $status) {
+        Order::create(['payment_status' => $status, 'order_sl_no' => 0]);
+    }
+
+    $order = Order::create(['payment_status' => 'success', 'order_sl_no' => 0]);
+
+    expect(app($generatorClass)->generateOrderslno($order))->toBe(1)
+        ->and($order->refresh()->order_sl_no)->toBe(1);
+})->with([CheckoutController::class, OrderList::class]);
+
+test('admin cannot reuse a cancelled or refunded orders serial number', function (string $paymentStatus) {
+    $admin = User::factory()->create(['user_type' => 'admin']);
+    Order::create([
+        'payment_status' => $paymentStatus,
+        'order_status' => 'cancelled',
+        'order_sl_no' => 3,
+    ]);
+    $order = Order::create(['payment_status' => 'success', 'order_sl_no' => 4]);
+
+    $this->actingAs($admin);
+
+    Livewire::test(OrderList::class)
+        ->call('openOrderSlNoModal', $order->id)
+        ->set('orderSlNo', 3)
+        ->call('saveOrderSlNo')
+        ->assertHasErrors('orderSlNo');
+
+    expect($order->refresh()->order_sl_no)->toBe(4);
+})->with(['success', 'refunded', 'cancelled']);
 
 test('admin can update order serial number through modal for successful payment orders', function () {
     $admin = User::factory()->create([

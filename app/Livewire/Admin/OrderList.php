@@ -202,13 +202,12 @@ class OrderList extends Component
         $date = Carbon::parse($order->created_at)->toDateString();
 
         $serialAlreadyUsed = Order::whereDate('created_at', $date)
-            ->where('payment_status', 'success')
             ->where('id', '!=', $order->id)
             ->where('order_sl_no', $this->orderSlNo)
             ->exists();
 
         if ($serialAlreadyUsed) {
-            $this->addError('orderSlNo', 'This SL No is already used for a successful order on the same date.');
+            $this->addError('orderSlNo', 'This SL No is already used for an order on the same date.');
 
             return;
         }
@@ -379,11 +378,15 @@ class OrderList extends Component
 
     public function generateOrderslno($order)
     {
+        if ($order->order_sl_no > 0) {
+            return $order->order_sl_no;
+        }
+
         $date = Carbon::parse($order->created_at)->toDateString();
 
         // Get highest serial number of that date
         $lastSerial = Order::whereDate('created_at', $date)
-            ->where('payment_status', 'success')
+            ->where('order_sl_no', '>', 0)
             ->max('order_sl_no');
 
         $nextSerial = ($lastSerial ? $lastSerial : 0) + 1;
