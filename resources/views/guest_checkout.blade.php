@@ -115,6 +115,7 @@
                                 <div>
                                     <label for="billing_alternate_phone" class="block text-sm font-medium text-gray-700 mb-1">Alternate Phone (Optional)</label>
                                     <input type="text" id="billing_alternate_phone" name="billing_alternate_phone" value="{{ old('billing_alternate_phone') }}" class="mt-1 block w-full rounded-md border border-gray-300 p-2 focus:ring-blue-500 focus:border-blue-500">
+                                    <x-input-error :messages="$errors->get('billing_alternate_phone')" />
                                 </div>
                             </div>
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -219,6 +220,7 @@
                                 <div>
                                     <label for="shippingAlternatePhone" class="block text-sm font-medium text-gray-700 mb-1">Alternate Phone (Optional)</label>
                                     <input type="text" id="shippingAlternatePhone" name="shipping_alternate_phone" value="{{ old('shipping_alternate_phone') }}" class="mt-1 block w-full rounded-md border border-gray-300 p-2 focus:ring-blue-500 focus:border-blue-500">
+                                    <x-input-error :messages="$errors->get('shipping_alternate_phone')" />
                                 </div>
                             </div>
                         </div>

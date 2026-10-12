@@ -125,14 +125,14 @@ class CheckoutController extends Controller
             // Billing details
             'billing_name' => 'required|string|max:255|regex:/^[A-Za-z\s\.\'-]+$/|not_regex:/^\d+$/',
             'billing_email' => 'required|email',
-            'billing_phone' => 'required|digits_between:8,15',
+            'billing_phone' => 'required|regex:/\A[0-9]{10}\z/',
             'billing_zip' => 'required|string|max:20',
             'billing_locality' => 'required|string|max:255',
             'billing_street' => 'required|string|max:255',
             'billing_city' => 'required|string|max:255',
             'billing_state' => 'required|string|max:255',
             'billing_landmark' => 'required|string|max:255',
-            'billing_alternate_phone' => 'nullable|digits_between:8,15',
+            'billing_alternate_phone' => 'nullable|regex:/\A[0-9]{10}\z/',
             'company_name' => 'nullable|string|max:255',
             'gst_no' => 'nullable|regex:/^[A-Z0-9]{15}$/',
 
@@ -146,14 +146,14 @@ class CheckoutController extends Controller
             $rules = array_merge($rules, [
                 'shipping_name' => 'required|string|max:255|regex:/^[A-Za-z\s\.\'-]+$/|not_regex:/^\d+$/',
                 'shipping_email' => 'required|email',
-                'shipping_phone' => 'required|digits_between:8,15',
+                'shipping_phone' => 'required|regex:/\A[0-9]{10}\z/',
                 'shipping_zip' => 'required|string|max:20',
                 'shipping_locality' => 'required|string|max:255',
                 'shipping_street' => 'required|string|max:255',
                 'shipping_city' => 'required|string|max:255',
                 'shipping_state' => 'required|string|max:255',
                 'shipping_landmark' => 'required|string|max:255',
-                'shipping_alternate_phone' => 'nullable|digits_between:8,15',
+                'shipping_alternate_phone' => 'nullable|regex:/\A[0-9]{10}\z/',
             ]);
         }
 
@@ -165,7 +165,8 @@ class CheckoutController extends Controller
             'billing_email.required' => 'We need your email address.',
             'billing_email.email' => 'Please enter a valid email address.',
             'billing_phone.required' => 'Phone number is required.',
-            'billing_phone.digits_between' => 'Phone number must be between 8 and 15 digits.',
+            'billing_phone.regex' => 'Phone number must be exactly 10 digits.',
+            'billing_alternate_phone.regex' => 'Alternate phone number must be exactly 10 digits.',
             'billing_zip.required' => 'ZIP / Postal code is required.',
             'billing_city.required' => 'City / District is required.',
             'billing_state.required' => 'State is required.',
@@ -179,6 +180,8 @@ class CheckoutController extends Controller
             'shipping_name.not_regex' => 'Name cannot be only numbers.',
             'shipping_email.required' => 'Shipping email is required.',
             'shipping_phone.required' => 'Shipping phone is required.',
+            'shipping_phone.regex' => 'Shipping phone number must be exactly 10 digits.',
+            'shipping_alternate_phone.regex' => 'Shipping alternate phone number must be exactly 10 digits.',
             'shipping_zip.required' => 'Shipping ZIP code is required.',
             'shipping_city.required' => 'Shipping city is required.',
             'shipping_state.required' => 'Shipping state is required.',
