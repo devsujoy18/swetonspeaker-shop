@@ -264,7 +264,7 @@ test('reactivated products can be purchased and historical references survive de
     $this->get(route('orders.show', $order->order_number))->assertOk()->assertSee($product->name);
     Livewire::test(ManageComponent::class)->set('search', $product->name)->assertSee($product->name);
     $this->get(route('products.manage'))->assertOk();
-    $this->get(route('razorpay.payment.page', $order->token))->assertStatus(409);
+    $this->get(route('razorpay.payment.page', $order->token))->assertNotFound();
 });
 
 test('homepage categories and navigation refresh after a warmed status change', function (): void {

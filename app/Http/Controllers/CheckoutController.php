@@ -329,95 +329,100 @@ class CheckoutController extends Controller
     {
         $order = Order::where('token', $token)->firstOrFail();
 
+        abort_unless($order->payment_method === 'razorpay' && $order->payment_status === 'processing', 404);
+        abort_if($order->created_at->addMinutes(30)->isPast(), 410, 'This payment link has expired.');
+
         abort_if($order->orderitems()->whereDoesntHave('product', fn ($query) => $query->storefrontVisible())->exists(), 409, 'An ordered product is no longer available for payment.');
 
-        $api = new Api(env('RAZORPAY_KEY'), env('RAZORPAY_SECRET'));
+        $razorpayOrderId = DB::transaction(function () use ($order): string {
+            $order = Order::lockForUpdate()->findOrFail($order->id);
 
-        $orderData = [
-            'receipt' => $order->order_number,
-            'amount' => $order->total * 100, // amount in paise
-            'currency' => 'INR',
-            'payment_capture' => 1, // auto capture
-        ];
+            abort_unless($order->payment_status === 'processing' && $order->token !== null, 404);
+            abort_if($order->created_at->addMinutes(30)->isPast(), 410, 'This payment link has expired.');
 
-        $razorpayOrder = $api->order->create($orderData);
-        $order->razorpay_order_id = $razorpayOrder['id'];
-        $order->save();
+            if (! $order->razorpay_order_id) {
+                $razorpayOrder = $this->razorpayApi()->order->create([
+                    'receipt' => $order->order_number,
+                    'amount' => (int) round($order->total * 100),
+                    'currency' => 'INR',
+                    'payment_capture' => 1,
+                ]);
+                $order->razorpay_order_id = $razorpayOrder['id'];
+                $order->save();
+            }
+
+            return $order->razorpay_order_id;
+        });
 
         return view('razorpay_payment', [
             'order' => $order,
-            'razorpayOrderId' => $razorpayOrder->id,
+            'razorpayOrderId' => $razorpayOrderId,
             'razorpayKey' => env('RAZORPAY_KEY'),
         ]);
     }
 
+    private function razorpayApi(): Api
+    {
+        return app()->bound(Api::class)
+            ? app(Api::class)
+            : new Api(env('RAZORPAY_KEY'), env('RAZORPAY_SECRET'));
+    }
+
     public function razorpayVerify(Request $request)
     {
-        $api = new Api(env('RAZORPAY_KEY'), env('RAZORPAY_SECRET'));
+        $attributes = $request->validate([
+            'razorpay_order_id' => ['required', 'string'],
+            'razorpay_payment_id' => ['required', 'string'],
+            'razorpay_signature' => ['required', 'string'],
+        ]);
 
         try {
-            $attributes = [
-                'razorpay_order_id' => $request->razorpay_order_id,
-                'razorpay_payment_id' => $request->razorpay_payment_id,
-                'razorpay_signature' => $request->razorpay_signature,
-            ];
-
+            $api = $this->razorpayApi();
             $api->utility->verifyPaymentSignature($attributes);
+            $payment = $api->payment->fetch($attributes['razorpay_payment_id']);
 
-            $order = Order::with(['orderitems.product.combinations'])->where('razorpay_order_id', $request->razorpay_order_id)->firstOrFail();
-
-            $order->update([
-                'payment_status' => 'success',
-                'order_status' => 'confirmed',
-                'token' => $this->createToken(),
-            ]);
-
-            // Call to update order serial no
-            // $this->generateOrderslno($order);
-
-            // Send confirmation email
-            /*try {
-                //Mail::to($order->billing_email)->send(new OrderPlacedMail($order));
-
-                //$emails = explode(',', env('ADMIN_EMAILS'));
-                //Mail::to('satnam1122@gmail.com')->send(new OrderPlacedMail($order, true));
-                //Mail::to($emails)->send(new OrderPlacedMail($order, true));
-            } catch (\Throwable $e) {
-                //Log::error('Order confirmation email failed: ' . $e->getMessage());
+            if ($payment['status'] !== 'captured' || $payment['order_id'] !== $attributes['razorpay_order_id']) {
+                return response()->json(['success' => false, 'message' => 'Payment has not been captured yet.'], 409);
             }
-            */
 
-            // Send WhatsApp notification
-            /*try {
-                $watiService = new WatiService;
+            $order = DB::transaction(function () use ($attributes, $payment): Order {
+                $order = Order::where('razorpay_order_id', $attributes['razorpay_order_id'])
+                    ->lockForUpdate()->firstOrFail();
 
-                $watiService->sendTemplateMessage(
-                    mobile: $order->billing_phone,
-                    templateName: 'order_success_new',
-                    parameters: [
-                        ['name' => 'order_id', 'value' => $order->order_number],
-                    ],
-                    broadcastName: 'order_success'
+                abort_unless($order->payment_method === 'razorpay' && (int) $payment['amount'] === (int) round($order->total * 100), 409);
+                abort_unless(in_array($order->payment_status, ['processing', 'failed', 'success'], true), 409);
+
+                if ($order->payment_status !== 'success') {
+                    $order->update([
+                        'payment_status' => 'success',
+                        'order_status' => 'confirmed',
+                        'transaction_id' => $attributes['razorpay_order_id'],
+                        'token' => null,
+                    ]);
+                }
+
+                DB::table('payments')->updateOrInsert(
+                    ['payment_id' => $attributes['razorpay_payment_id']],
+                    [
+                        'order_id' => $order->id,
+                        'transaction_id' => $attributes['razorpay_order_id'],
+                        'amount' => $order->total,
+                        'status' => 'captured',
+                        'method' => $payment['method'] ?? null,
+                        'event' => 'payment.captured',
+                    ]
                 );
-            } catch (\Throwable $e) {
-                \Log::error('WhatsApp notification failed', [
-                    'order_id' => $order->id,
-                    'error' => $e->getMessage(),
-                ]);
-            }*/
+
+                return $order;
+            });
 
             Cart::clear();
 
-            return redirect()->route('checkout.success', $order->order_number)
-                ->with('success', 'Payment successful!');
-
+            return response()->json(['success' => true, 'redirect' => route('checkout.success', $order->order_number)]);
         } catch (\Exception $e) {
-            \Log::error('Razorpay verification failed: '.$e->getMessage());
+            Log::error('Razorpay verification failed: '.$e->getMessage());
 
-            /*return redirect()->route('checkout.success', $order->order_number)
-                             ->with('error', 'Payment verification failed.');*/
-            return redirect()->route('checkout.failed')
-                ->with('error', 'Payment verification failed. Please try again.');
+            return response()->json(['success' => false, 'message' => 'Payment verification failed. Please contact support.'], 422);
         }
     }
 
@@ -502,16 +507,15 @@ class CheckoutController extends Controller
      **/
     public function handlePayment(Request $request)
     {
-        $webhookSecret = env('RAZORPAY_WEBHOOK_SECRET');
-
         $payload = $request->getContent();
-        $signature = $request->header('X-Razorpay-Signature');
 
-        // Verify webhook signature
         try {
-            $api = new Api(env('RAZORPAY_KEY'), env('RAZORPAY_SECRET'));
-            $api->utility->verifyWebhookSignature($payload, $signature, $webhookSecret);
-        } catch (\Exception $e) {
+            $this->razorpayApi()->utility->verifyWebhookSignature(
+                $payload,
+                $request->header('X-Razorpay-Signature'),
+                env('RAZORPAY_WEBHOOK_SECRET')
+            );
+        } catch (\Throwable $e) {
             Log::error('Razorpay Webhook Signature Failed: '.$e->getMessage());
 
             return response()->json(['status' => 'invalid signature'], 400);
@@ -520,127 +524,99 @@ class CheckoutController extends Controller
         $data = json_decode($payload, true);
         $event = $data['event'] ?? null;
 
-        Log::info('Razorpay Webhook Received: '.$event, $data);
+        if (! in_array($event, ['payment.captured', 'payment.failed'], true)) {
+            return response()->json(['status' => 'ok']);
+        }
+
+        $payment = $data['payload']['payment']['entity'] ?? null;
+
+        if (! is_array($payment) || ! isset($payment['id'], $payment['order_id'], $payment['amount'])) {
+            return response()->json(['status' => 'invalid payment'], 400);
+        }
 
         try {
-            switch ($event) {
+            $confirmedOrder = DB::transaction(function () use ($event, $payment): ?Order {
+                $order = Order::where('razorpay_order_id', $payment['order_id'])
+                    ->lockForUpdate()->first();
 
-                case 'payment.captured':
-                    $payment = $data['payload']['payment']['entity'];
+                if (! $order || $order->payment_method !== 'razorpay') {
+                    return null;
+                }
 
-                    $order = Order::where('razorpay_order_id', $payment['order_id'])->first();
+                if ($event === 'payment.captured' && (
+                    ($payment['status'] ?? null) !== 'captured' ||
+                    (int) $payment['amount'] !== (int) round($order->total * 100)
+                )) {
+                    return null;
+                }
 
-                    // Insert payment record (idempotent)
+                $alreadyCaptured = DB::table('payments')
+                    ->where('payment_id', $payment['id'])
+                    ->where('status', 'captured')
+                    ->exists();
+
+                if (! $alreadyCaptured) {
                     DB::table('payments')->updateOrInsert(
                         ['payment_id' => $payment['id']],
                         [
-                            'order_id' => $order?->id,
+                            'order_id' => $order->id,
                             'transaction_id' => $payment['order_id'],
-                            'amount' => $payment['amount'] / 100, // paise to INR
-                            'status' => $payment['status'], // captured
+                            'amount' => $payment['amount'] / 100,
+                            'status' => $event === 'payment.captured' ? 'captured' : 'failed',
                             'method' => $payment['method'] ?? null,
                             'event' => $event,
                         ]
                     );
+                }
 
-                    if ($order) {
-                        $order->transaction_id = $payment['order_id'];
-                        $order->save();
-                    }
+                if ($order->payment_status === 'success') {
+                    return null;
+                }
 
-                    if ($order && $order->payment_status !== 'success') {
-                        $order->update([
-                            'payment_status' => 'success',
-                            'order_status' => 'confirmed', // confirmed
-                            'razorpay_payment_id' => $payment['id'],
+                if (! in_array($order->payment_status, ['processing', 'failed'], true)) {
+                    return null;
+                }
 
-                        ]);
+                if ($event === 'payment.failed') {
+                    return null;
+                }
 
-                        // Call to update order serial no
-                        $this->generateOrderslno($order);
+                $order->update([
+                    'transaction_id' => $payment['order_id'],
+                    'payment_status' => 'success',
+                    'order_status' => 'confirmed',
+                    'token' => null,
+                ]);
 
-                        // Send confirmation email
-                        try {
-                            Mail::to($order->billing_email)->send(new OrderPlacedMail($order));
+                $this->generateOrderslno($order);
 
-                            $emails = explode(',', env('ADMIN_EMAILS'));
-                            // Mail::to('satnam1122@gmail.com')->send(new OrderPlacedMail($order, true));
-                            Mail::to($emails)->send(new OrderPlacedMail($order, true));
-                        } catch (\Throwable $e) {
-                            \Log::error('Order confirmation email failed: '.$e->getMessage());
-                        }
+                return $order;
+            });
 
-                        // Send WhatsApp notification
-                        try {
-                            $watiService = new WatiService;
+            if ($confirmedOrder) {
+                try {
+                    Mail::to($confirmedOrder->billing_email)->send(new OrderPlacedMail($confirmedOrder));
+                    Mail::to(explode(',', env('ADMIN_EMAILS')))->send(new OrderPlacedMail($confirmedOrder, true));
+                } catch (\Throwable $e) {
+                    Log::error('Order confirmation email failed: '.$e->getMessage());
+                }
 
-                            $watiService->sendTemplateMessage(
-                                mobile: $order->billing_phone,
-                                templateName: 'order_success_new',
-                                parameters: [
-                                    ['name' => 'order_id', 'value' => $order->order_number],
-                                ],
-                                broadcastName: 'order_success'
-                            );
-                        } catch (\Throwable $e) {
-                            \Log::error('WhatsApp notification failed', [
-                                'order_id' => $order->id,
-                                'error' => $e->getMessage(),
-                            ]);
-                        }
-
-                    }
-                    break;
-
-                case 'payment.failed':
-                    $payment = $data['payload']['payment']['entity'];
-
-                    $order = Order::where('razorpay_order_id', $payment['order_id'])->first();
-
-                    // Insert payment record (idempotent)
-                    DB::table('payments')->updateOrInsert(
-                        ['payment_id' => $payment['id']],
-                        [
-                            'order_id' => $order?->id,
-                            'transaction_id' => $payment['order_id'],
-                            'amount' => $payment['amount'] / 100, // paise to INR
-                            'status' => 'failed', // failed
-                            'method' => $payment['method'] ?? null,
-                            'event' => $event,
-                        ]
+                try {
+                    app(WatiService::class)->sendTemplateMessage(
+                        mobile: $confirmedOrder->billing_phone,
+                        templateName: 'order_success_new',
+                        parameters: [['name' => 'order_id', 'value' => $confirmedOrder->order_number]],
+                        broadcastName: 'order_success'
                     );
-
-                    if ($order && $order->payment_status !== 'success') {
-                        $order->update([
-                            'transaction_id' => $payment['order_id'],
-                            'payment_status' => 'failed',
-                            'order_status' => 'cancelled', // failed
-                        ]);
-                    }
-                    break;
-
-                case 'refund.created':
-                case 'refund.processed':
-                    $refund = $data['payload']['refund']['entity'];
-                    $paymentId = $refund['payment_id'] ?? null;
-
-                    $order = Order::where('razorpay_payment_id', $paymentId)->first();
-
-                    if ($order) {
-                        // $order->update([
-                        //     'payment_status' => 'refunded',
-                        //     'order_status'   => 'refunded',
-                        // ]);
-                    }
-                    break;
-
-                default:
-                    Log::info('Unhandled Razorpay event: '.$event);
-                    break;
+                } catch (\Throwable $e) {
+                    Log::error('WhatsApp notification failed', [
+                        'order_id' => $confirmedOrder->id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
             }
 
-            return response()->json(['status' => 'ok'], 200);
-
+            return response()->json(['status' => 'ok']);
         } catch (\Exception $e) {
             Log::error('Razorpay Webhook Handling Error: '.$e->getMessage());
 

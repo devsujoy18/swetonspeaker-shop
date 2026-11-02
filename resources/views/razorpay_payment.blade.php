@@ -85,8 +85,14 @@
                         'X-CSRF-TOKEN': '{{ csrf_token() }}'
                     },
                     body: JSON.stringify(response)
-                }).then(() => {
-                    window.location.href = "{{ route('checkout.success', $order->order_number) }}";
+                }).then(async (verificationResponse) => {
+                    const result = await verificationResponse.json();
+
+                    if (!verificationResponse.ok || !result.success || !result.redirect) {
+                        throw new Error(result.message || 'Payment verification failed. Please contact support.');
+                    }
+
+                    window.location.href = result.redirect;
                 }).catch(() => {
                     alert('Payment verification failed. Please contact support.');
                     document.getElementById('payment-loader').classList.add('hidden');
