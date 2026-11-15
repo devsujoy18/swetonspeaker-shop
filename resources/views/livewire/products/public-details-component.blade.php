@@ -304,6 +304,9 @@
               </div>
               
               <!-- Quantity and Button -->
+              @if(! $product->is_sealable)
+                <p class="mt-6 text-sm font-medium text-red-700">This product is no longer available for purchase.</p>
+              @endif
               <div class="mt-6 flex items-center space-x-4">
                 <div>
                   <label class="block font-medium text-gray-700 mb-1">Quantity</label>
@@ -317,7 +320,7 @@
                   wire:click="addToCart"
                   wire:loading.attr="disabled"
                   class="bg-red-600 hover:bg-red-700 text-white font-semibold px-6 py-2 rounded mt-6 disabled:opacity-60 disabled:cursor-not-allowed">
-                  @if(! $product->hasPurchasablePricing()) disabled @endif
+                  @if(! $product->is_sealable || ! $product->hasPurchasablePricing()) disabled @endif
                   <span wire:loading.remove wire:target="addToCart">Add to Cart</span>
                   <span wire:loading wire:target="addToCart">Adding..</span>
                 </button>

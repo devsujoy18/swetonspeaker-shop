@@ -139,8 +139,14 @@ class CategoryProductsComponent extends Component
      */
     public function openAttributeModal($productId, $action)
     {
-        $this->selectedProduct = Product::storefrontVisible()->with('priceAttributes')->find($productId);
-        if (! $this->selectedProduct || ! $this->selectedProduct->hasPurchasablePriceAttributes()) {
+        $this->selectedProduct = Product::purchasable()->with('priceAttributes')->find($productId);
+        if (! $this->selectedProduct) {
+            $this->dispatch('alert', message: 'This product is no longer available for purchase.');
+
+            return;
+        }
+
+        if (! $this->selectedProduct->hasPurchasablePriceAttributes()) {
             $this->dispatch('alert', message: 'This product has no selectable price options.');
 
             return;
@@ -181,9 +187,9 @@ class CategoryProductsComponent extends Component
     public function addTocart($productId, $priceAttributeId = null)
     {
         try {
-            $product = Product::storefrontVisible()->with(['priceAttributes', 'primaryImage'])->find($productId);
+            $product = Product::purchasable()->with(['priceAttributes', 'primaryImage'])->find($productId);
             if (! $product) {
-                throw new \RuntimeException('Product not found.');
+                throw new \RuntimeException('This product is no longer available for purchase.');
             }
 
             $priceSelection = $product->resolvePurchasablePrice($priceAttributeId);
@@ -232,9 +238,9 @@ class CategoryProductsComponent extends Component
     public function buyNow($productId, $priceAttributeId = null)
     {
         try {
-            $product = Product::storefrontVisible()->with(['priceAttributes', 'primaryImage'])->find($productId);
+            $product = Product::purchasable()->with(['priceAttributes', 'primaryImage'])->find($productId);
             if (! $product) {
-                throw new \RuntimeException('Product not found.');
+                throw new \RuntimeException('This product is no longer available for purchase.');
             }
 
             $priceSelection = $product->resolvePurchasablePrice($priceAttributeId);

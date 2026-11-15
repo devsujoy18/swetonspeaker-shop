@@ -18,6 +18,11 @@ class Product extends Model
         return $query->where($this->qualifyColumn('shop_status'), 0);
     }
 
+    public function scopePurchasable(Builder $query): Builder
+    {
+        return $query->storefrontVisible()->where($this->qualifyColumn('is_sealable'), 1);
+    }
+
     protected static function booted(): void
     {
         static::updated(function (Product $product): void {

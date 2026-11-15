@@ -403,6 +403,7 @@ class OrderList extends Component
     {
         $map = [
             'processing' => ['confirmed', 'cancelled'],
+            'reconciliation_required' => ['confirmed', 'cancelled'],
             'confirmed' => ['dispatched', 'cancelled'],
             'dispatched' => ['complete', 'cancelled'],
             'complete' => ['complete'],
@@ -416,6 +417,7 @@ class OrderList extends Component
     {
         return match ($status) {
             'processing' => ['bg' => 'bg-yellow-100 text-yellow-700', 'icon' => '⏳'],
+            'reconciliation_required' => ['bg' => 'bg-amber-100 text-amber-700', 'icon' => '⚠️'],
             'confirmed' => ['bg' => 'bg-blue-100 text-blue-700', 'icon' => '✅'],
             'dispatched' => ['bg' => 'bg-purple-100 text-purple-700', 'icon' => '🚚'],
             'complete' => ['bg' => 'bg-green-100 text-green-700', 'icon' => '📦'],

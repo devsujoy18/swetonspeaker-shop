@@ -26,7 +26,11 @@
                     </div>
                 </div>
                 <h1 class="text-2xl font-bold text-gray-800 mb-2">Thank you for your order!</h1>
-                <p class="text-gray-600 mb-6">Your order has been placed successfully. A confirmation email has been sent to <span class="font-medium">{{ $order->billing_email }}</span>.</p>
+                @if ($order->order_status === 'reconciliation_required')
+                    <p class="text-amber-700 mb-6">Your payment was received, but an item became unavailable. Our team will review your order and contact you.</p>
+                @else
+                    <p class="text-gray-600 mb-6">Your order has been placed successfully. A confirmation email has been sent to <span class="font-medium">{{ $order->billing_email }}</span>.</p>
+                @endif
 
                 <!-- Order Summary -->
                 <div class="border rounded-xl p-6 text-left max-w-2xl mx-auto bg-gray-50">
@@ -43,7 +47,7 @@
                             {{ ucfirst($order->payment_status) }}
                         </span>
                     </p>
-                    <p><span class="font-medium">Order Status:</span> {{ ucfirst($order->order_status) }}</p>
+                    <p><span class="font-medium">Order Status:</span> {{ $order->order_status === 'reconciliation_required' ? 'Review required' : ucfirst($order->order_status) }}</p>
                 </div>
 
                 <!-- Items List -->

@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\Category;
 use App\Models\Order;
+use App\Models\Product;
 use App\Services\WatiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
@@ -87,6 +89,20 @@ function paymentWebhook(string $event, string $orderId, string $paymentId = 'pay
     ];
 }
 
+function paymentTestProduct(): Product
+{
+    $category = Category::unguarded(fn () => Category::create([
+        'name' => 'Payment category '.Str::uuid(), 'slug' => Str::uuid(), 'type_id' => 1,
+        'order_no' => 0, 'status' => 0, 'shop_status' => 0,
+    ]));
+
+    return Product::unguarded(fn () => Product::create([
+        'name' => 'Payment product '.Str::uuid(), 'slug' => Str::uuid(),
+        'category_id' => $category->id, 'order_no' => 0, 'status' => 0,
+        'shop_status' => 0, 'is_sealable' => 1, 'price' => 100,
+    ]));
+}
+
 it('rejects invalid, expired, paid, and failed payment links', function (): void {
     fakePaymentApi();
     $this->get(route('razorpay.payment.page', 'missing'))->assertNotFound();
@@ -112,6 +128,64 @@ it('keeps an abandoned link open within thirty minutes and reuses its Razorpay o
 
     expect($api->createdOrders)->toBe(1)
         ->and($order->refresh()->razorpay_order_id)->toBe('order_created');
+});
+
+it('blocks payment initiation for an order item that became non sellable', function (): void {
+    $api = fakePaymentApi();
+    $product = paymentTestProduct();
+    $order = paymentTestOrder();
+    $order->orderitems()->create([
+        'product_id' => $product->id, 'product_name' => $product->name,
+        'quantity' => 1, 'price' => 100, 'total' => 100,
+    ]);
+    $product->is_sealable = 0;
+    $product->save();
+
+    $this->get(route('razorpay.payment.page', $order->token))
+        ->assertRedirect(route('cart'))->assertSessionHasErrors('cart');
+    expect($api->createdOrders)->toBe(0)
+        ->and($order->refresh()->razorpay_order_id)->toBeNull();
+});
+
+it('retains a captured payment for reconciliation if the item became non sellable', function (): void {
+    $product = paymentTestProduct();
+    $product->is_sealable = 0;
+    $product->save();
+    $order = paymentTestOrder(['razorpay_order_id' => 'order_review']);
+    $order->orderitems()->create([
+        'product_id' => $product->id, 'product_name' => $product->name,
+        'quantity' => 1, 'price' => 100, 'total' => 100,
+    ]);
+    fakePaymentApi(['status' => 'captured', 'order_id' => 'order_review', 'amount' => 10000, 'method' => 'card']);
+
+    $payload = ['razorpay_order_id' => 'order_review', 'razorpay_payment_id' => 'pay_review', 'razorpay_signature' => 'signed'];
+    $this->postJson(route('razorpay.verify'), $payload)->assertOk();
+    $this->postJson(route('razorpay.verify'), $payload)->assertOk();
+
+    expect($order->refresh()->payment_status)->toBe('success')
+        ->and($order->order_status)->toBe('reconciliation_required')
+        ->and(DB::table('payments')->where('payment_id', 'pay_review')->value('status'))->toBe('captured');
+});
+
+it('keeps a captured webhook payment for reconciliation without sending an order confirmation', function (): void {
+    Mail::fake();
+    fakePaymentApi();
+    $product = paymentTestProduct();
+    $order = paymentTestOrder(['razorpay_order_id' => 'order_webhook_review']);
+    $order->orderitems()->create([
+        'product_id' => $product->id, 'product_name' => $product->name,
+        'quantity' => 1, 'price' => 100, 'total' => 100,
+    ]);
+    $product->is_sealable = 0;
+    $product->save();
+
+    $this->postJson(route('razorpay.webhook'), paymentWebhook('payment.captured', 'order_webhook_review', 'pay_webhook_review'))->assertOk();
+    $this->postJson(route('razorpay.webhook'), paymentWebhook('payment.captured', 'order_webhook_review', 'pay_webhook_review'))->assertOk();
+
+    expect($order->refresh()->payment_status)->toBe('success')
+        ->and($order->order_status)->toBe('reconciliation_required')
+        ->and(DB::table('payments')->where('payment_id', 'pay_webhook_review')->value('status'))->toBe('captured');
+    Mail::assertNothingSent();
 });
 
 it('confirms a captured in-progress payment after the page link expires and stays idempotent', function (): void {

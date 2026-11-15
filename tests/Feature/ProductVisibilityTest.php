@@ -316,6 +316,87 @@ test('stale checkout redirects to cart with a visible message instead of looping
     $this->get(route('cart'))->assertOk()->assertSee('Please review your cart before checkout.')->assertDontSee($product->name);
 });
 
+test('non sellable product remains visible but cannot be added by direct Livewire actions', function (string $component): void {
+    [$product, $category] = visibilityFixture(1000, [1200]);
+    $product->is_sealable = 0;
+    $product->save();
+
+    expect(Product::storefrontVisible()->whereKey($product->id)->exists())->toBeTrue()
+        ->and(Product::purchasable()->whereKey($product->id)->exists())->toBeFalse();
+
+    if ($component === PublicDetailsComponent::class) {
+        Livewire::test($component, visibilityParameters($product, $category))
+            ->assertSee('disabled')
+            ->call('addToCart')
+            ->assertDispatched('alert', function (string $event, array $params): bool {
+                return str_contains($params['message'], 'no longer available');
+            });
+    } else {
+        foreach (['openAttributeModal', 'addTocart', 'buyNow'] as $action) {
+            Livewire::test($component, visibilityParameters($product, $category))
+                ->call($action, $product->id, $product->priceAttributes->first()->id);
+        }
+    }
+
+    expect(Cart::isEmpty())->toBeTrue();
+})->with([PublicDetailsComponent::class, CategoryProductsComponent::class, TypeProductComponent::class]);
+
+test('stale non sellable carts are removed and rejected before order creation', function (): void {
+    [$product] = visibilityFixture(1000);
+    visibilityCartItem($product);
+    $product->is_sealable = 0;
+    $product->save();
+
+    $this->postJson(route('checkout.place'), visibilityCheckoutData())
+        ->assertUnprocessable()->assertJsonValidationErrors('cart');
+    expect(Cart::isEmpty())->toBeFalse();
+
+    Livewire::test(DetailsComponent::class)->assertDontSee($product->name);
+    expect(Cart::isEmpty())->toBeTrue();
+});
+
+test('checkout rejects invalid price options and quantities', function (string $case): void {
+    [$product] = visibilityFixture(1000, [1200]);
+    Cart::add([
+        'id' => $product->id.'-'.($case === 'option' ? 999999 : $product->priceAttributes->first()->id),
+        'name' => $product->name,
+        'price' => 1200,
+        'quantity' => 1,
+        'attributes' => [
+            'product_id' => $product->id,
+            'price_attribute_id' => $case === 'option' ? 999999 : $product->priceAttributes->first()->id,
+        ],
+    ]);
+
+    if ($case === 'quantity') {
+        Cart::getContent()->first()->put('quantity', 0);
+    }
+
+    $orders = Order::count();
+    $this->postJson(route('checkout.place'), visibilityCheckoutData())
+        ->assertUnprocessable()->assertJsonValidationErrors('cart');
+    expect(Order::count())->toBe($orders);
+})->with(['option', 'quantity']);
+
+test('checkout uses the current database price instead of a stale cart price', function (): void {
+    [$product] = visibilityFixture(1000);
+    visibilityCartItem($product);
+    $product->price = 1450;
+    $product->save();
+
+    $this->postJson(route('checkout.place'), visibilityCheckoutData())
+        ->assertUnprocessable()->assertJsonValidationErrors('cart');
+    expect((float) Cart::getContent()->first()->price)->toBe(1450.0);
+
+    $this->withSession(['checkout_postcode' => '700001'])
+        ->post(route('checkout.place'), visibilityCheckoutData())
+        ->assertRedirect();
+
+    $order = Order::latest('id')->firstOrFail();
+    expect((float) $order->total)->toBe(1450.0)
+        ->and((float) $order->orderitems()->firstOrFail()->price)->toBe(1450.0);
+});
+
 test('cart checkout action rechecks availability and retains other active items', function (): void {
     [$product] = visibilityFixture(1000);
     [$other] = visibilityFixture(1200);

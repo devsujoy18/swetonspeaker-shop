@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
 use Razorpay\Api\Api;
 
 class CheckoutController extends Controller
@@ -214,9 +215,9 @@ class CheckoutController extends Controller
         // dd($request->all());
 
         /**Process and insert data**/
-        $cartItems = Cart::getContent()->sortBy('id');
-        $subtotal = Cart::getSubTotal();
-        $total = Cart::getTotal();
+        $cartItems = app(StorefrontCart::class)->currentItems();
+        $subtotal = round($cartItems->sum('total'), 2);
+        $total = $subtotal;
 
         // 🔹 Determine the user (logged-in or guest)
         if (Auth::check()) {
@@ -282,15 +283,7 @@ class CheckoutController extends Controller
 
         // Save order items
         foreach ($cartItems as $item) {
-            $order->orderitems()->create([
-                'product_id' => $item->attributes->product_id,
-                'price_attribute_id' => $item->attributes->price_attribute_id,
-                'shop_description' => $item->attributes->shop_description ?? null,
-                'product_name' => $item->name,
-                'quantity' => $item->quantity,
-                'price' => $item->price,
-                'total' => $item->price * $item->quantity,
-            ]);
+            $order->orderitems()->create($item);
 
         }
 
@@ -332,13 +325,22 @@ class CheckoutController extends Controller
         abort_unless($order->payment_method === 'razorpay' && $order->payment_status === 'processing', 404);
         abort_if($order->created_at->addMinutes(30)->isPast(), 410, 'This payment link has expired.');
 
-        abort_if($order->orderitems()->whereDoesntHave('product', fn ($query) => $query->storefrontVisible())->exists(), 409, 'An ordered product is no longer available for payment.');
+        if ($this->hasUnavailableOrderItems($order)) {
+            throw ValidationException::withMessages([
+                'cart' => 'An item in your order is no longer available for purchase. Please review your cart.',
+            ])->redirectTo(route('cart'));
+        }
 
         $razorpayOrderId = DB::transaction(function () use ($order): string {
             $order = Order::lockForUpdate()->findOrFail($order->id);
 
             abort_unless($order->payment_status === 'processing' && $order->token !== null, 404);
             abort_if($order->created_at->addMinutes(30)->isPast(), 410, 'This payment link has expired.');
+            if ($this->hasUnavailableOrderItems($order)) {
+                throw ValidationException::withMessages([
+                    'cart' => 'An item in your order is no longer available for purchase. Please review your cart.',
+                ])->redirectTo(route('cart'));
+            }
 
             if (! $order->razorpay_order_id) {
                 $razorpayOrder = $this->razorpayApi()->order->create([
@@ -368,6 +370,11 @@ class CheckoutController extends Controller
             : new Api(env('RAZORPAY_KEY'), env('RAZORPAY_SECRET'));
     }
 
+    private function hasUnavailableOrderItems(Order $order): bool
+    {
+        return $order->orderitems()->whereDoesntHave('product', fn ($query) => $query->purchasable())->exists();
+    }
+
     public function razorpayVerify(Request $request)
     {
         $attributes = $request->validate([
@@ -393,12 +400,17 @@ class CheckoutController extends Controller
                 abort_unless(in_array($order->payment_status, ['processing', 'failed', 'success'], true), 409);
 
                 if ($order->payment_status !== 'success') {
+                    $needsReconciliation = $this->hasUnavailableOrderItems($order);
                     $order->update([
                         'payment_status' => 'success',
-                        'order_status' => 'confirmed',
+                        'order_status' => $needsReconciliation ? 'reconciliation_required' : 'confirmed',
                         'transaction_id' => $attributes['razorpay_order_id'],
                         'token' => null,
                     ]);
+
+                    if ($needsReconciliation) {
+                        Log::warning('Captured payment requires product availability review.', ['order_id' => $order->id]);
+                    }
                 }
 
                 DB::table('payments')->updateOrInsert(
@@ -581,19 +593,24 @@ class CheckoutController extends Controller
                     return null;
                 }
 
+                $needsReconciliation = $this->hasUnavailableOrderItems($order);
                 $order->update([
                     'transaction_id' => $payment['order_id'],
                     'payment_status' => 'success',
-                    'order_status' => 'confirmed',
+                    'order_status' => $needsReconciliation ? 'reconciliation_required' : 'confirmed',
                     'token' => null,
                 ]);
+
+                if ($needsReconciliation) {
+                    Log::warning('Captured payment requires product availability review.', ['order_id' => $order->id]);
+                }
 
                 $this->generateOrderslno($order);
 
                 return $order;
             });
 
-            if ($confirmedOrder) {
+            if ($confirmedOrder && $confirmedOrder->order_status === 'confirmed') {
                 try {
                     Mail::to($confirmedOrder->billing_email)->send(new OrderPlacedMail($confirmedOrder));
                     Mail::to(explode(',', env('ADMIN_EMAILS')))->send(new OrderPlacedMail($confirmedOrder, true));

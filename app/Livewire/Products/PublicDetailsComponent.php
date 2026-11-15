@@ -90,6 +90,10 @@ class PublicDetailsComponent extends Component
                 throw new \RuntimeException('Product not found.');
             }
 
+            if (! Product::purchasable()->whereKey($this->product->id)->exists()) {
+                throw new \RuntimeException('This product is no longer available for purchase.');
+            }
+
             if ($this->product->hasPurchasablePriceAttributes() && ! $this->selectedAttributeId) {
                 $this->attributePriceError = true;
 
