@@ -92,7 +92,7 @@ class EditOrderComponent extends Component
         $this->order = $order->load('orderitems.product.priceAttributes');
         $this->cartSession = 'order-edit-'.$this->order->id;
 
-        $this->categories = Category::orderBy('name')->get();
+        $this->categories = Category::orderedByOrderNo()->get();
 
         $this->fillOrderDetails();
         $this->loadCartFromOrder();

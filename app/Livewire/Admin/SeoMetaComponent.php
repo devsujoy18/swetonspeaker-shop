@@ -195,7 +195,7 @@ class SeoMetaComponent extends Component
         return match ($targetType) {
             self::TargetCategory => Category::query()
                 ->select(['id', 'name'])
-                ->orderBy('name')
+                ->orderedByOrderNo()
                 ->get()
                 ->mapWithKeys(fn (Category $category): array => [(string) $category->id => $this->displayLabel($category->name)])
                 ->all(),

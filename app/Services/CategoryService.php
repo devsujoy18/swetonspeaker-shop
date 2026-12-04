@@ -10,7 +10,7 @@ use Illuminate\Support\Once;
 
 class CategoryService
 {
-    private const SELLABLE_CATEGORIES_BY_TYPE_KEY = 'sellable_categories_by_type';
+    private const SELLABLE_CATEGORIES_BY_TYPE_KEY = 'sellable_categories_by_type_order_no_v1';
 
     /**
      * Get sellable categories, categorized by type, with caching.
@@ -36,7 +36,7 @@ class CategoryService
                             ->storefrontVisible();
                     })
                     ->where('shop_status', 0)
-                    ->orderBy('shop_order_no')
+                    ->orderedByOrderNo()
                     ->get()
                     ->map(function (Category $category): array {
                         return [
@@ -79,13 +79,13 @@ class CategoryService
      **/
     public function getSellableCategoriesforhome()
     {
-        return Cache::remember('sellable_categories_for_home', now()->addHours(24), function () {
+        return Cache::remember('sellable_categories_for_home_order_no_v1', now()->addHours(24), function () {
             $categories = Category::whereHas('products', function ($query) {
                 $query->where('is_sealable', 1)->storefrontVisible();
             })
                 ->where('show_on_home', 1)
                 ->where('shop_status', 0)
-                ->orderBy('shop_order_no')
+                ->orderedByOrderNo()
                 ->get();
 
             $groupedCategories = [
@@ -113,7 +113,7 @@ class CategoryService
      **/
     public function clearSellableCategoriesforhome()
     {
-        Cache::forget('sellable_categories_for_home');
+        Cache::forget('sellable_categories_for_home_order_no_v1');
     }
 
     /**

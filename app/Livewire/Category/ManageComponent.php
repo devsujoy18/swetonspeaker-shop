@@ -2,21 +2,24 @@
 
 namespace App\Livewire\Category;
 
-use Livewire\Component;
 use App\Models\Category;
-use Livewire\WithPagination;
 use App\Services\CategoryService;
+use Livewire\Component;
+use Livewire\WithPagination;
 
 class ManageComponent extends Component
 {
     use WithPagination;
 
     public $search = '';
+
     public $perPage = 10;
 
     // Public properties for inline editing
     public $editingCategoryId = null;
+
     public $editingField = null;
+
     public $editedValue = null;
 
     protected $rules = [
@@ -39,14 +42,15 @@ class ManageComponent extends Component
     {
         $category = Category::find($categoryId);
 
-        if (!$category) {
+        if (! $category) {
             session()->flash('error', 'Category not found!');
             $this->cancelEdit();
+
             return;
         }
 
         $field = $this->editingField;
-        
+
         $fieldRules = [];
         switch ($field) {
             case 'shop_status':
@@ -69,11 +73,11 @@ class ManageComponent extends Component
         $category->{$field} = $this->editedValue;
         $category->save();
 
-        //Clear service cache
+        // Clear service cache
         $categoryService = new CategoryService;
         $categoryService->clearSellableCategoriesforhome();
 
-        session()->flash('message', 'Category ' . ucfirst($field) . ' updated successfully!');
+        session()->flash('message', 'Category '.ucfirst($field).' updated successfully!');
 
         // Exit editing mode
         $this->cancelEdit();
@@ -99,14 +103,15 @@ class ManageComponent extends Component
     public function render()
     {
         $categoryQuery = Category::whereHas('products', function ($query) {
-                            $query->where('is_sealable', 1);
-                        });
+            $query->where('is_sealable', 1);
+        });
         if ($this->search) {
-            $categoryQuery->where('name', 'like', '%' . $this->search . '%');
+            $categoryQuery->where('name', 'like', '%'.$this->search.'%');
         }
 
-        $sellableCategories = $categoryQuery->paginate($this->perPage);
-        return view('livewire.category.manage-component',[
+        $sellableCategories = $categoryQuery->orderedByOrderNo()->paginate($this->perPage);
+
+        return view('livewire.category.manage-component', [
             'categories' => $sellableCategories,
         ]);
     }

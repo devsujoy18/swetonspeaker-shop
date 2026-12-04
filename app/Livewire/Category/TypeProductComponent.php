@@ -120,7 +120,7 @@ class TypeProductComponent extends Component
         ])
             ->where('type_id', $typeId)
             ->where('shop_status', 0)
-            ->orderBy('shop_order_no', 'asc') // category order
+            ->orderedByOrderNo()
             ->get();
 
         // Post-process sorting
