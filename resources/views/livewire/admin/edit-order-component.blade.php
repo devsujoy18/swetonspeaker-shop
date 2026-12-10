@@ -164,10 +164,13 @@
                 @else
                     <div class="space-y-4">
                         @foreach($cartItems as $item)
-                            <div class="border border-gray-200 rounded-lg p-4">
+                            <div wire:key="order-cart-item-{{ $item['id'] }}" class="border border-gray-200 rounded-lg p-4">
                                 <div class="flex flex-wrap items-center justify-between gap-3">
                                     <div>
                                         <div class="font-medium text-gray-900">{{ $item['name'] }}</div>
+                                        @if(($item['attributes']['price_attribute_id'] ?? null) !== null)
+                                            <div class="text-xs text-gray-500">Selected price option ID: {{ $item['attributes']['price_attribute_id'] }}</div>
+                                        @endif
                                         <div class="text-xs text-gray-500">
                                             Price: {{ number_format($item['price'], 2) }}
                                         </div>
@@ -229,7 +232,7 @@
                 @else
                     <div class="space-y-3 max-h-[460px] overflow-y-auto pr-2">
                         @foreach($products as $product)
-                            <div class="border border-gray-200 rounded-lg p-4">
+                            <div wire:key="order-product-{{ $product->id }}" class="border border-gray-200 rounded-lg p-4">
                                 <div class="flex flex-wrap items-center justify-between gap-3">
                                     <div>
                                         <div class="font-medium text-gray-900">{{ $product->name }}</div>
@@ -238,12 +241,13 @@
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-2">
-                                        @if($product->priceAttributes->isNotEmpty())
+                                        @if($product->hasPurchasablePriceAttributes())
                                             <select wire:model.live="selectedAttributes.{{ $product->id }}"
+                                                    wire:key="order-product-attribute-select-{{ $product->id }}"
                                                     class="border-gray-300 rounded-md text-xs">
                                                 <option value="">Select price option</option>
-                                                @foreach($product->priceAttributes as $attribute)
-                                                    <option value="{{ $attribute->id }}">
+                                                @foreach($product->validPriceAttributes() as $attribute)
+                                                    <option wire:key="order-product-{{ $product->id }}-attribute-{{ $attribute->id }}" value="{{ $attribute->id }}">
                                                         {{ $attribute->name }} - {{ number_format($attribute->price, 2) }}
                                                     </option>
                                                 @endforeach

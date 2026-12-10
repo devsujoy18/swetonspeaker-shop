@@ -4,11 +4,13 @@ namespace App\Livewire\Admin;
 
 use App\Models\Category;
 use App\Models\Order;
-use App\Models\OrderItem;
 use App\Models\Product;
+use Darryldecode\Cart\Cart as CartInstance;
 use Darryldecode\Cart\Facades\CartFacade as Cart;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class EditOrderComponent extends Component
@@ -34,6 +36,9 @@ class EditOrderComponent extends Component
     public array $selectedAttributes = [];
 
     public array $addErrors = [];
+
+    #[Locked]
+    public array $removedOrderItemIds = [];
 
     public bool $shippingSameAsBilling = false;
 
@@ -166,10 +171,11 @@ class EditOrderComponent extends Component
     {
         $cart = Cart::session($this->cartSession);
         $cart->clear();
+        $this->removedOrderItemIds = [];
 
         foreach ($this->order->orderitems as $item) {
             $cart->add([
-                'id' => $this->cartItemId($item->product_id, $item->price_attribute_id, $item->id),
+                'id' => $this->cartItemId($item->product_id, $item->price_attribute_id, (int) $item->id),
                 'name' => $item->product_name ?? $item->product?->name ?? 'Order item',
                 'price' => $item->price,
                 'quantity' => $item->quantity,
@@ -189,8 +195,8 @@ class EditOrderComponent extends Component
     {
         $cart = Cart::session($this->cartSession);
         $this->cartItems = $cart->getContent()->sortBy('id')->values()->toArray();
-        $this->subtotal = (float) $cart->getSubTotal();
-        $this->total = (float) $cart->getTotal();
+        $this->subtotal = $this->roundMoney($cart->getSubTotal(false));
+        $this->total = $this->roundMoney($this->unformattedCartTotal($cart));
 
         $this->quantities = [];
         foreach ($this->cartItems as $item) {
@@ -224,7 +230,23 @@ class EditOrderComponent extends Component
 
     public function removeItem(string $itemId): void
     {
-        Cart::session($this->cartSession)->remove($itemId);
+        $cart = Cart::session($this->cartSession);
+        $item = $cart->get($itemId);
+
+        if ($item && ($item->attributes->order_item_id ?? null) !== null) {
+            $orderItemId = filter_var($item->attributes->order_item_id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+            if ($orderItemId === false || $item->id !== $this->cartItemId(null, null, (int) $orderItemId)) {
+                $this->rejectInvalidCartIdentity();
+            }
+
+            $this->removedOrderItemIds = array_values(array_unique([
+                ...$this->removedOrderItemIds,
+                (int) $orderItemId,
+            ]));
+        }
+
+        $cart->remove($itemId);
         unset($this->quantities[$itemId]);
         $this->refreshCart();
     }
@@ -232,30 +254,56 @@ class EditOrderComponent extends Component
     public function addProduct(int $productId): void
     {
         $this->addErrors[$productId] = '';
-        $product = Product::with('priceAttributes')->findOrFail($productId);
+        $product = Product::purchasable()->with('priceAttributes')->findOrFail($productId);
 
         $priceAttributeId = $this->selectedAttributes[$productId] ?? null;
-        $attribute = null;
+        $priceAttributeId = $priceAttributeId !== null && $priceAttributeId !== ''
+            ? filter_var($priceAttributeId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+            : null;
 
-        if ($product->priceAttributes->isNotEmpty()) {
-            if (! $priceAttributeId) {
-                $this->addErrors[$productId] = 'Select a price option.';
+        if ($priceAttributeId === false) {
+            $this->addErrors[$productId] = 'Invalid price option.';
 
-                return;
-            }
-
-            $attribute = $product->priceAttributes->firstWhere('id', (int) $priceAttributeId);
-            if (! $attribute) {
-                $this->addErrors[$productId] = 'Invalid price option.';
-
-                return;
-            }
+            return;
         }
 
-        $cartId = $this->cartItemId($product->id, $attribute?->id);
-        $cart = Cart::session($this->cartSession);
+        $priceAttributeId = $priceAttributeId !== null ? (int) $priceAttributeId : null;
 
-        if ($cart->get($cartId)) {
+        if ($product->hasPurchasablePriceAttributes() && $priceAttributeId === null) {
+            $this->addErrors[$productId] = 'Select a price option.';
+
+            return;
+        }
+
+        try {
+            $priceSelection = $product->resolvePurchasablePrice($priceAttributeId);
+        } catch (\RuntimeException) {
+            $this->addErrors[$productId] = 'Invalid or unavailable price option.';
+
+            return;
+        }
+
+        $cartId = $this->cartItemId($product->id, $priceSelection['price_attribute_id']);
+        $cart = Cart::session($this->cartSession);
+        $matchingHistoricalItem = $cart->getContent()
+            ->filter(function ($item) use ($product, $priceSelection): bool {
+                $itemPriceAttributeId = $item->attributes->price_attribute_id ?? null;
+
+                return ($item->attributes->order_item_id ?? null) !== null
+                    && (int) ($item->attributes->product_id ?? 0) === (int) $product->id
+                    && ($itemPriceAttributeId === null ? null : (int) $itemPriceAttributeId) === $priceSelection['price_attribute_id'];
+            })
+            ->sortBy(fn ($item): int => (int) $item->attributes->order_item_id)
+            ->first();
+
+        if ($matchingHistoricalItem) {
+            $cart->update($matchingHistoricalItem->id, [
+                'quantity' => [
+                    'relative' => true,
+                    'value' => 1,
+                ],
+            ]);
+        } elseif ($cart->get($cartId)) {
             $cart->update($cartId, [
                 'quantity' => [
                     'relative' => true,
@@ -265,12 +313,12 @@ class EditOrderComponent extends Component
         } else {
             $cart->add([
                 'id' => $cartId,
-                'name' => $attribute ? ($product->name.' ('.$attribute->name.')') : $product->name,
-                'price' => (float) ($attribute?->price ?? $product->price),
+                'name' => $product->name.($priceSelection['attribute_name'] ? ' ('.$priceSelection['attribute_name'].')' : ''),
+                'price' => $priceSelection['price'],
                 'quantity' => 1,
                 'attributes' => [
                     'product_id' => $product->id,
-                    'price_attribute_id' => $attribute?->id,
+                    'price_attribute_id' => $priceSelection['price_attribute_id'],
                     'shop_description' => $product->shop_description,
                 ],
             ]);
@@ -317,7 +365,151 @@ class EditOrderComponent extends Component
             'shipping_alternate_phone' => $this->shippingAlternatePhone,
         ];
 
-        DB::transaction(function () use ($cart, $cartItems, $shippingData) {
+        DB::transaction(function () use ($cart, $cartItems, $shippingData): void {
+            $existingItems = $this->order->orderitems()
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            $removedItemIds = [];
+            foreach ($this->removedOrderItemIds as $removedOrderItemId) {
+                $removedOrderItemId = filter_var($removedOrderItemId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+                if ($removedOrderItemId === false || ! $existingItems->has((int) $removedOrderItemId)) {
+                    $this->rejectInvalidCartIdentity();
+                }
+
+                $removedItemIds[] = (int) $removedOrderItemId;
+            }
+
+            if (count($removedItemIds) !== count(array_unique($removedItemIds))) {
+                $this->rejectInvalidCartIdentity();
+            }
+
+            $retainedItemIds = [];
+            $lineTotalSumInMinorUnits = 0;
+
+            foreach ($cartItems as $cartItem) {
+                $quantity = filter_var($cartItem->quantity, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+                if ($quantity === false) {
+                    $this->rejectInvalidCartIdentity();
+                }
+
+                $orderItemId = $cartItem->attributes->order_item_id ?? null;
+                if ($orderItemId !== null) {
+                    if (! $cartItem->attributes->has('product_id') || ! $cartItem->attributes->has('price_attribute_id')) {
+                        $this->rejectInvalidCartIdentity();
+                    }
+
+                    $orderItemId = filter_var($orderItemId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+                    if ($orderItemId === false || ! $existingItems->has((int) $orderItemId) || in_array((int) $orderItemId, $retainedItemIds, true)) {
+                        $this->rejectInvalidCartIdentity();
+                    }
+
+                    $orderItem = $existingItems->get((int) $orderItemId);
+                    $cartProductId = $this->normalizeNullableId($cartItem->attributes->product_id ?? null);
+                    $cartPriceAttributeId = $this->normalizeNullableId($cartItem->attributes->price_attribute_id ?? null);
+                    $expectedCartItemId = $this->cartItemId($orderItem->product_id, $orderItem->price_attribute_id, (int) $orderItem->id);
+
+                    if (
+                        $cartItem->id !== $expectedCartItemId
+                        || $cartProductId !== ($orderItem->product_id !== null ? (int) $orderItem->product_id : null)
+                        || $cartPriceAttributeId !== ($orderItem->price_attribute_id !== null ? (int) $orderItem->price_attribute_id : null)
+                        || $this->moneyInMinorUnits($cartItem->price) !== $this->moneyInMinorUnits($orderItem->price)
+                        || in_array((int) $orderItemId, $removedItemIds, true)
+                    ) {
+                        $this->rejectInvalidCartIdentity();
+                    }
+
+                    $lineTotal = $this->roundMoney((float) $orderItem->price * (int) $quantity);
+                    $orderItem->update([
+                        'quantity' => (int) $quantity,
+                        'total' => $lineTotal,
+                    ]);
+
+                    $retainedItemIds[] = (int) $orderItemId;
+                    $lineTotalSumInMinorUnits += $this->moneyInMinorUnits($lineTotal);
+
+                    continue;
+                }
+
+                if (
+                    $cartItem->attributes->has('order_item_id')
+                    || ! $cartItem->attributes->has('product_id')
+                    || ! $cartItem->attributes->has('price_attribute_id')
+                ) {
+                    $this->rejectInvalidCartIdentity();
+                }
+
+                $productId = $this->normalizeNullableId($cartItem->attributes->product_id);
+                $priceAttributeId = $this->normalizeNullableId($cartItem->attributes->price_attribute_id ?? null);
+
+                if ($productId === null || $cartItem->id !== $this->cartItemId($productId, $priceAttributeId)) {
+                    $this->rejectInvalidCartIdentity();
+                }
+
+                $product = Product::purchasable()->with('priceAttributes')->find($productId);
+                if (! $product) {
+                    $this->rejectInvalidCartIdentity();
+                }
+
+                try {
+                    $priceSelection = $product->resolvePurchasablePrice($priceAttributeId);
+                } catch (\RuntimeException) {
+                    $this->rejectInvalidCartIdentity();
+                }
+
+                if ($this->moneyInMinorUnits($cartItem->price) !== $this->moneyInMinorUnits($priceSelection['price'])) {
+                    throw ValidationException::withMessages([
+                        'cart' => 'A newly added product price has changed. Please remove and add it again.',
+                    ]);
+                }
+
+                $productName = $product->name.($priceSelection['attribute_name'] ? ' ('.$priceSelection['attribute_name'].')' : '');
+                $lineTotal = $this->roundMoney($priceSelection['price'] * (int) $quantity);
+                $this->order->orderitems()->create([
+                    'product_id' => $product->id,
+                    'price_attribute_id' => $priceSelection['price_attribute_id'],
+                    'shop_description' => $product->shop_description,
+                    'product_name' => $productName,
+                    'quantity' => (int) $quantity,
+                    'price' => $priceSelection['price'],
+                    'total' => $lineTotal,
+                ]);
+
+                $lineTotalSumInMinorUnits += $this->moneyInMinorUnits($lineTotal);
+            }
+
+            foreach ($existingItems as $existingItem) {
+                $itemId = (int) $existingItem->id;
+
+                if (! in_array($itemId, $retainedItemIds, true) && ! in_array($itemId, $removedItemIds, true)) {
+                    $this->rejectInvalidCartIdentity();
+                }
+            }
+
+            if (count(array_intersect($retainedItemIds, $removedItemIds)) > 0) {
+                $this->rejectInvalidCartIdentity();
+            }
+
+            foreach ($removedItemIds as $removedItemId) {
+                $existingItems->get($removedItemId)->delete();
+            }
+
+            $cartLineTotalInMinorUnits = $cartItems->sum(fn ($cartItem): int => $this->moneyInMinorUnits(
+                $this->roundMoney((float) $cartItem->price * (int) $cartItem->quantity)
+            ));
+            $subtotal = $this->roundMoney($cart->getSubTotal(false));
+            $total = $this->roundMoney($this->unformattedCartTotal($cart));
+
+            if ($lineTotalSumInMinorUnits !== $cartLineTotalInMinorUnits) {
+                throw ValidationException::withMessages([
+                    'cart' => 'Order item line totals do not match the cart items. Please reload the order and try again.',
+                ]);
+            }
+
             $this->order->update(array_merge([
                 'billing_name' => $this->billingName,
                 'billing_email' => $this->billingEmail,
@@ -332,54 +524,15 @@ class EditOrderComponent extends Component
                 'company_name' => $this->companyName,
                 'gst_no' => $this->gstNo,
                 'shipping_same_as_billing' => $this->shippingSameAsBilling,
-                'subtotal' => (float) $cart->getSubTotal(),
-                'total' => (float) $cart->getTotal(),
+                'subtotal' => $subtotal,
+                'total' => $total,
                 'is_modified' => 1,
             ], $shippingData));
-
-            $existingItems = $this->order->orderitems()
-                ->get()
-                ->keyBy(fn (OrderItem $item) => $this->itemKey($item->product_id, $item->price_attribute_id, $item->id));
-
-            $usedKeys = [];
-
-            foreach ($cartItems as $cartItem) {
-                $productId = $cartItem->attributes->product_id ?? null;
-                $priceAttributeId = $cartItem->attributes->price_attribute_id ?? null;
-                $orderItemId = $cartItem->attributes->order_item_id ?? null;
-                $key = $this->itemKey(
-                    $productId !== null ? (int) $productId : null,
-                    $priceAttributeId !== null ? (int) $priceAttributeId : null,
-                    $orderItemId !== null ? (int) $orderItemId : null,
-                );
-                $usedKeys[] = $key;
-
-                $payload = [
-                    'product_id' => $productId !== null ? (int) $productId : null,
-                    'price_attribute_id' => $priceAttributeId !== null ? (int) $priceAttributeId : null,
-                    'shop_description' => $cartItem->attributes->shop_description ?? null,
-                    'product_name' => $cartItem->name,
-                    'quantity' => $cartItem->quantity,
-                    'price' => $cartItem->price,
-                    'total' => $cartItem->price * $cartItem->quantity,
-                ];
-
-                if ($existingItems->has($key)) {
-                    $existingItems[$key]->update($payload);
-                } else {
-                    $this->order->orderitems()->create($payload);
-                }
-            }
-
-            foreach ($existingItems as $key => $item) {
-                if (! in_array($key, $usedKeys, true)) {
-                    $item->delete();
-                }
-            }
         });
 
         $this->order->refresh();
-        $this->refreshCart();
+        $this->order->load('orderitems.product.priceAttributes');
+        $this->loadCartFromOrder();
 
         $this->dispatch('notify', [
             'message' => 'Order updated successfully.',
@@ -388,16 +541,58 @@ class EditOrderComponent extends Component
 
     protected function cartItemId(?int $productId, ?int $priceAttributeId, ?int $orderItemId = null): string
     {
-        if ($productId === null) {
+        if ($orderItemId !== null) {
             return 'order-item-'.$orderItemId;
         }
 
-        return $priceAttributeId ? $productId.'-'.$priceAttributeId : (string) $productId;
+        if ($productId === null) {
+            throw new \InvalidArgumentException('A product ID or order item ID is required for a cart item.');
+        }
+
+        return 'new-product-'.$productId.($priceAttributeId !== null ? '-attribute-'.$priceAttributeId : '-base');
     }
 
-    protected function itemKey(?int $productId, ?int $priceAttributeId, ?int $orderItemId = null): string
+    protected function normalizeNullableId(mixed $value): ?int
     {
-        return $this->cartItemId($productId, $priceAttributeId, $orderItemId);
+        if ($value === null) {
+            return null;
+        }
+
+        $id = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id === false) {
+            $this->rejectInvalidCartIdentity();
+        }
+
+        return (int) $id;
+    }
+
+    protected function rejectInvalidCartIdentity(): never
+    {
+        throw ValidationException::withMessages([
+            'cart' => 'An order item has an invalid identity. Please reload the order and try again.',
+        ]);
+    }
+
+    protected function roundMoney(float $amount): float
+    {
+        return round($amount, 2, PHP_ROUND_HALF_UP);
+    }
+
+    protected function moneyInMinorUnits(float|string|int $amount): int
+    {
+        return (int) round((float) $amount * 100, 0, PHP_ROUND_HALF_UP);
+    }
+
+    protected function unformattedCartTotal(CartInstance $cart): float
+    {
+        $total = (float) $cart->getSubTotal(false);
+        $conditions = $cart->getConditions()->filter(fn ($condition): bool => $condition->getTarget() === 'total');
+
+        foreach ($conditions as $condition) {
+            $total = (float) $condition->applyCondition($total);
+        }
+
+        return $total;
     }
 
     #[Computed]
